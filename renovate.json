@@ -1,0 +1,79 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 6am on Monday"],
+  "minimumReleaseAge": "5 days",
+  "semanticCommits": "enabled",
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": false,
+  "separateMultipleMajor": true,
+  "prConcurrentLimit": 10,
+  "rebaseWhen": "conflicted",
+  "labels": ["dependencies"],
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "Exclude @grafana/plugin-e2e from cooldown to avoid canary E2E drift",
+      "matchPackageNames": ["@grafana/plugin-e2e"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Production runtime dependencies trigger semantic-release patch releases",
+      "matchManagers": ["npm", "gomod"],
+      "matchDepTypes": ["dependencies", "require"],
+      "semanticCommitType": "fix",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Dev dependencies merge quietly without cutting a release",
+      "matchDepTypes": ["devDependencies"],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps-dev"
+    },
+    {
+      "description": "GitHub Actions updates merge quietly without cutting a release",
+      "matchManagers": ["github-actions"],
+      "groupName": "github-actions",
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "ci"
+    },
+    {
+      "description": "Do not open separate PRs for indirect Go dependencies (handled by gomodTidy)",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["indirect"],
+      "enabled": false
+    },
+    {
+      "description": "Group Grafana runtime packages so they ship in a single release",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["dependencies"],
+      "matchPackageNames": ["/^@grafana\\//"],
+      "groupName": "grafana runtime"
+    },
+    {
+      "description": "Group React runtime packages",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["dependencies"],
+      "matchPackageNames": ["react", "react-dom"],
+      "groupName": "react"
+    },
+    {
+      "description": "Group unit testing packages",
+      "matchPackageNames": ["/^@testing-library\\//", "/^jest/", "@types/jest"],
+      "groupName": "unit-test"
+    },
+    {
+      "description": "Group ESLint packages",
+      "matchPackageNames": [
+        "@grafana/eslint-config",
+        "/^eslint/",
+        "/^@typescript-eslint\\//",
+        "/^@stylistic\\//"
+      ],
+      "groupName": "eslint"
+    }
+  ]
+}

@@ -5,6 +5,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions: read-all
 
 jobs:
@@ -57,12 +61,16 @@ jobs:
           ref: v${{ needs.release.outputs.version }}
           persist-credentials: false
 
+      - name: Read Go version from go.mod
+        id: go-version
+        run: echo "version=$(awk '/^go / {print $2; exit}' go.mod)" >> "$GITHUB_OUTPUT"
+
       - name: Build and package plugin
         id: package-plugin
         uses: grafana/plugin-actions/package-plugin@main
         with:
           policy_token: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
-          go-version: '1.25'
+          go-version: ${{ steps.go-version.outputs.version }}
           node-version: '22'
 
       - name: Generate artifact attestation
