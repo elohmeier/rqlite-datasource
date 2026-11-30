@@ -1,3 +1,9 @@
+## [2.0.2](https://github.com/elohmeier/rqlite-datasource/compare/v2.0.1...v2.0.2) (2026-11-30)
+
+### Bug Fixes
+
+* **deps:** update Grafana runtime to v13.3.2 and resolve lockfile vulnerabilities ([1cf3eef](https://github.com/elohmeier/rqlite-datasource/commit/1cf3eefa9a5cb9ecdbed6faf174dec3d05016c3f))
+
 ## [2.0.1](https://github.com/elohmeier/rqlite-datasource/compare/v2.0.0...v2.0.1) (2026-11-30)
 
 ### Bug Fixes
