@@ -11,4 +11,4 @@ datasources:
     editable: true
     jsonData:
       consistencyLevel: weak
-      timeout: 10s
+      queryTimeout: 10s

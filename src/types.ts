@@ -52,7 +52,11 @@ export const DEFAULT_QUERY: Partial<RqliteQuery> = {
 
 export interface RqliteDataSourceOptions extends DataSourceJsonData {
   consistencyLevel?: string;
-  timeout?: string;
+  queryTimeout?: string;
+  freshness?: string;
+  freshnessStrict?: boolean;
+  // Used by Grafana's AdvancedHttpSettings (HTTP request timeout in seconds)
+  timeout?: number;
 }
 
 export interface ColumnInfo {
