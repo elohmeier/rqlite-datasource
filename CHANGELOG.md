@@ -1,3 +1,13 @@
+## [2.0.0](https://github.com/elohmeier/rqlite-datasource/compare/v1.1.6...v2.0.0) (2026-11-30)
+
+### ⚠ BREAKING CHANGES
+
+* require Grafana >=13.0.0 and limit E2E CI to latest releases
+
+### Features
+
+* require Grafana >=13.0.0 and limit E2E CI to latest releases ([8d6bccf](https://github.com/elohmeier/rqlite-datasource/commit/8d6bccf148d06f74286ecf5cbfa23d08ade1a936))
+
 ## [1.1.6](https://github.com/elohmeier/rqlite-datasource/compare/v1.1.5...v1.1.6) (2026-05-29)
 
 
