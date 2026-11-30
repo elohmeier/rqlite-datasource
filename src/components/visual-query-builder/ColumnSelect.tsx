@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Combobox, type ComboboxOption, InlineField, InlineFieldRow, IconButton } from '@grafana/ui';
-import { DataSource } from '../../datasource';
 import { ColumnSelection, ColumnInfo } from '../../types';
 
 interface Props {
-  datasource: DataSource;
-  table: string;
+  availableColumns: ColumnInfo[];
+  loading: boolean;
   value: ColumnSelection[];
   onChange: (columns: ColumnSelection[]) => void;
 }
@@ -19,36 +18,9 @@ const aggregationOptions: Array<ComboboxOption<string>> = [
   { label: 'MAX', value: 'MAX' },
 ];
 
-export function ColumnSelect({ datasource, table, value, onChange }: Props) {
-  const [availableColumns, setAvailableColumns] = useState<ColumnInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!table) {
-      return;
-    }
-    let cancelled = false;
-    datasource
-      .getColumns(table)
-      .then((cols) => {
-        if (!cancelled) {
-          setAvailableColumns(cols);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAvailableColumns([]);
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [datasource, table]);
-
+export function ColumnSelect({ availableColumns, loading, value, onChange }: Props) {
   const columnOptions: Array<ComboboxOption<string>> = availableColumns.map((c) => ({
-    label: `${c.name} (${c.type})`,
+    label: c.type ? `${c.name} (${c.type})` : c.name,
     value: c.name,
   }));
 

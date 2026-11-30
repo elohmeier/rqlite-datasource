@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Combobox, type ComboboxOption, InlineField, InlineFieldRow, Button, IconButton } from '@grafana/ui';
-import { DataSource } from '../../datasource';
 import { OrderByClause, ColumnInfo } from '../../types';
 
 interface Props {
-  datasource: DataSource;
-  table: string;
+  availableColumns: ColumnInfo[];
+  loading: boolean;
   value: OrderByClause[];
   onChange: (orderBy: OrderByClause[]) => void;
 }
@@ -15,31 +14,7 @@ const directionOptions: Array<ComboboxOption<string>> = [
   { label: 'DESC', value: 'DESC' },
 ];
 
-export function OrderBySelect({ datasource, table, value, onChange }: Props) {
-  const [availableColumns, setAvailableColumns] = useState<ColumnInfo[]>([]);
-
-  useEffect(() => {
-    if (!table) {
-      return;
-    }
-    let cancelled = false;
-    datasource
-      .getColumns(table)
-      .then((cols) => {
-        if (!cancelled) {
-          setAvailableColumns(cols);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAvailableColumns([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [datasource, table]);
-
+export function OrderBySelect({ availableColumns, loading, value, onChange }: Props) {
   const columnOptions: Array<ComboboxOption<string>> = availableColumns.map((c) => ({
     label: c.name,
     value: c.name,
@@ -73,6 +48,7 @@ export function OrderBySelect({ datasource, table, value, onChange }: Props) {
               options={columnOptions}
               value={ob.column || null}
               onChange={(option) => updateOrderBy(idx, 'column', option.value)}
+              loading={loading}
               placeholder="Column"
               width={20}
             />

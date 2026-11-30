@@ -1,4 +1,4 @@
-import { BuilderState, generateSQL } from './sqlGenerator';
+import { BuilderState, generateSQL, generateSQLWithValidation } from './sqlGenerator';
 
 const baseState: BuilderState = {
   table: 'users',
@@ -53,16 +53,52 @@ LIMIT 10
 OFFSET 0`);
   });
 
-  it('quotes and escapes IN values as comma-separated literals', () => {
+  it('emits LIMIT -1 when OFFSET is set without LIMIT', () => {
     const sql = generateSQL(
       buildState({
-        whereClause: [{ column: 'name', operator: 'IN', value: "O'Brien, Smith" }],
+        offset: '25',
+      })
+    );
+
+    expect(sql).toBe(`SELECT *
+FROM "users"
+LIMIT -1
+OFFSET 25`);
+  });
+
+  it('supports valid SQLite identifiers with hyphens, spaces, and embedded quotes', () => {
+    const sql = generateSQL(
+      buildState({
+        table: 'user-metrics "v1"',
+        columns: [{ name: 'cpu usage', aggregation: '' }],
+      })
+    );
+
+    expect(sql).toBe(`SELECT "cpu usage"
+FROM "user-metrics ""v1"""`);
+  });
+
+  it('quotes and escapes IN values as comma-separated literals and ignores empty items', () => {
+    const sql = generateSQL(
+      buildState({
+        whereClause: [{ column: 'name', operator: 'IN', value: "O'Brien, , Smith," }],
       })
     );
 
     expect(sql).toBe(`SELECT *
 FROM "users"
 WHERE "name" IN ('O''Brien', 'Smith')`);
+  });
+
+  it('omits empty IN condition instead of emitting empty literal', () => {
+    const sql = generateSQL(
+      buildState({
+        whereClause: [{ column: 'name', operator: 'IN', value: '  ,  ' }],
+      })
+    );
+
+    expect(sql).toBe(`SELECT *
+FROM "users"`);
   });
 
   it.each([
@@ -72,7 +108,9 @@ WHERE "name" IN ('O''Brien', 'Smith')`);
     ['group by column', { groupBy: ['name;DROP'] }],
     ['order by column', { orderBy: [{ column: 'name;DROP', direction: 'ASC' }] }],
   ])('returns an empty query for an unsafe %s identifier', (_case, overrides) => {
-    expect(generateSQL(buildState(overrides as Partial<BuilderState>))).toBe('');
+    const result = generateSQLWithValidation(buildState(overrides as Partial<BuilderState>));
+    expect(result.sql).toBe('');
+    expect(result.error).toBeDefined();
   });
 
   it.each([
@@ -81,7 +119,9 @@ WHERE "name" IN ('O''Brien', 'Smith')`);
     ['order direction', { orderBy: [{ column: 'name', direction: 'ASC;DROP' }] }],
     ['limit', { limit: '1;DROP' }],
     ['offset', { offset: '1;DROP' }],
-  ])('returns an empty query for an unsafe %s', (_case, overrides) => {
-    expect(generateSQL(buildState(overrides as Partial<BuilderState>))).toBe('');
+  ])('returns an empty query and validation error for an unsafe %s', (_case, overrides) => {
+    const result = generateSQLWithValidation(buildState(overrides as Partial<BuilderState>));
+    expect(result.sql).toBe('');
+    expect(result.error).toBeDefined();
   });
 });

@@ -10,20 +10,28 @@ export interface BuilderState {
   offset: string;
 }
 
-const safeIdentifierPattern = /^[A-Za-z0-9_]+$/;
+export interface GeneratedSQLResult {
+  sql: string;
+  error?: string;
+}
+
 const aggregateFunctions = new Set(['COUNT', 'SUM', 'AVG', 'MIN', 'MAX']);
 const operators = new Set(['=', '!=', '<', '>', '<=', '>=', 'LIKE', 'IN', 'IS NULL', 'IS NOT NULL']);
 const noValueOperators = new Set(['IS NULL', 'IS NOT NULL']);
 const orderDirections = new Set(['ASC', 'DESC']);
-const positiveIntegerPattern = /^\d+$/;
+const nonNegativeIntegerPattern = /^\d+$/;
 
 export function generateSQL(state: BuilderState): string {
+  return generateSQLWithValidation(state).sql;
+}
+
+export function generateSQLWithValidation(state: BuilderState): GeneratedSQLResult {
   if (!state.table) {
-    return '';
+    return { sql: '' };
   }
   const table = quoteSafeIdentifier(state.table);
   if (!table) {
-    return '';
+    return { sql: '', error: 'Invalid table name.' };
   }
 
   const parts: string[] = [];
@@ -31,7 +39,7 @@ export function generateSQL(state: BuilderState): string {
   // SELECT
   const selectCols = buildSelectColumns(state.columns);
   if (!selectCols) {
-    return '';
+    return { sql: '', error: 'Invalid column selection or aggregation.' };
   }
   parts.push(`SELECT ${selectCols}`);
 
@@ -41,7 +49,7 @@ export function generateSQL(state: BuilderState): string {
   // WHERE
   const whereStr = buildWhere(state.whereClause);
   if (whereStr === null) {
-    return '';
+    return { sql: '', error: 'Invalid WHERE condition.' };
   }
   if (whereStr) {
     parts.push(`WHERE ${whereStr}`);
@@ -51,7 +59,7 @@ export function generateSQL(state: BuilderState): string {
   if (state.groupBy.length > 0) {
     const groupBy = buildIdentifierList(state.groupBy);
     if (!groupBy) {
-      return '';
+      return { sql: '', error: 'Invalid GROUP BY column.' };
     }
     parts.push(`GROUP BY ${groupBy}`);
   }
@@ -59,31 +67,44 @@ export function generateSQL(state: BuilderState): string {
   // ORDER BY
   const orderByStr = buildOrderBy(state.orderBy);
   if (orderByStr === null) {
-    return '';
+    return { sql: '', error: 'Invalid ORDER BY clause.' };
   }
   if (orderByStr) {
     parts.push(`ORDER BY ${orderByStr}`);
   }
 
-  // LIMIT
-  if (state.limit) {
-    const limit = buildPositiveInteger(state.limit);
-    if (!limit) {
-      return '';
+  // LIMIT & OFFSET
+  const hasLimit = Boolean(state.limit.trim());
+  const hasOffset = Boolean(state.offset.trim());
+  let limitValue: string | null = null;
+  let offsetValue: string | null = null;
+
+  if (hasLimit) {
+    limitValue = buildNonNegativeInteger(state.limit);
+    if (!limitValue) {
+      return { sql: '', error: 'LIMIT must be a non-negative integer.' };
     }
-    parts.push(`LIMIT ${limit}`);
   }
 
-  // OFFSET
-  if (state.offset) {
-    const offset = buildPositiveInteger(state.offset);
-    if (!offset) {
-      return '';
+  if (hasOffset) {
+    offsetValue = buildNonNegativeInteger(state.offset);
+    if (!offsetValue) {
+      return { sql: '', error: 'OFFSET must be a non-negative integer.' };
     }
-    parts.push(`OFFSET ${offset}`);
   }
 
-  return parts.join('\n');
+  if (limitValue) {
+    parts.push(`LIMIT ${limitValue}`);
+  } else if (offsetValue) {
+    // SQLite requires LIMIT before OFFSET; LIMIT -1 means unlimited rows
+    parts.push('LIMIT -1');
+  }
+
+  if (offsetValue) {
+    parts.push(`OFFSET ${offsetValue}`);
+  }
+
+  return { sql: parts.join('\n') };
 }
 
 function buildSelectColumns(columns: ColumnSelection[]): string | null {
@@ -134,7 +155,11 @@ function buildWhere(conditions: WhereCondition[]): string | null {
     }
 
     if (operator === 'IN') {
-      parts.push(`${column} IN (${buildInValues(condition.value ?? '')})`);
+      const inValues = buildInValues(condition.value ?? '');
+      if (!inValues) {
+        continue;
+      }
+      parts.push(`${column} IN (${inValues})`);
       continue;
     }
 
@@ -183,20 +208,38 @@ function normalizeOperator(operator: string): string | null {
   return operators.has(normalized) ? normalized : null;
 }
 
-function buildPositiveInteger(value: string): string | null {
+function buildNonNegativeInteger(value: string): string | null {
   const normalized = value.trim();
-  return positiveIntegerPattern.test(normalized) ? normalized : null;
+  return nonNegativeIntegerPattern.test(normalized) ? normalized : null;
 }
 
 function buildInValues(value: string): string {
-  return value.split(',').map((item) => quoteStringLiteral(item.trim())).join(', ');
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+    .map((item) => quoteStringLiteral(item))
+    .join(', ');
+}
+
+function isSafeIdentifier(identifier: string): boolean {
+  if (!identifier || identifier.length > 256) {
+    return false;
+  }
+  for (let i = 0; i < identifier.length; i++) {
+    const code = identifier.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || identifier[i] === ';') {
+      return false;
+    }
+  }
+  return true;
 }
 
 function quoteSafeIdentifier(identifier: string): string | null {
-  if (!safeIdentifierPattern.test(identifier)) {
+  if (!isSafeIdentifier(identifier)) {
     return null;
   }
-  return `"${identifier}"`;
+  return `"${identifier.replace(/"/g, '""')}"`;
 }
 
 function quoteStringLiteral(value: string): string {
