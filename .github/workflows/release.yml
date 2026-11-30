@@ -39,6 +39,7 @@ jobs:
         run: >-
           npx --yes
           -p semantic-release@25
+          -p conventional-changelog-conventionalcommits@8
           -p @semantic-release/changelog@6
           -p @semantic-release/exec@7
           -p @semantic-release/git@10
