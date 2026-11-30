@@ -1,3 +1,9 @@
+## [2.0.1](https://github.com/elohmeier/rqlite-datasource/compare/v2.0.0...v2.0.1) (2026-11-30)
+
+### Bug Fixes
+
+* **ci:** use Node.js 24 for @grafana/sign-plugin@4 compatibility ([7a4bd1e](https://github.com/elohmeier/rqlite-datasource/commit/7a4bd1e22f25d6bcf76c293563970dfc95d01242))
+
 ## [2.0.0](https://github.com/elohmeier/rqlite-datasource/compare/v1.1.6...v2.0.0) (2026-11-30)
 
 ### ⚠ BREAKING CHANGES
