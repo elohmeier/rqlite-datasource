@@ -1,3 +1,15 @@
+## [2.1.0](https://github.com/elohmeier/rqlite-datasource/compare/v2.0.2...v2.1.0) (2026-11-30)
+
+### Features
+
+* **config:** separate queryTimeout from HTTP timeout and add freshness settings ([596001e](https://github.com/elohmeier/rqlite-datasource/commit/596001efb5be95d5ae2c4ce3222065ce1e73fc8b))
+* **macros:** support qualified columns, ISO/ms filters, and sub-second intervals ([6b578f1](https://github.com/elohmeier/rqlite-datasource/commit/6b578f1ab545bf024ad04e439f0b5987af22b641))
+
+### Bug Fixes
+
+* **backend:** handle rqlite queryTimeout, errors, 64-bit ints, and time series frames ([301e8af](https://github.com/elohmeier/rqlite-datasource/commit/301e8af251fb8bc4d23600bbd1e0b3e889734182))
+* **query:** fix time columns input, editor sync, builder SQL, and variable escaping ([bc0ec13](https://github.com/elohmeier/rqlite-datasource/commit/bc0ec139904a33b441ad5f65c177fcbf3fa6ec32))
+
 ## [2.0.2](https://github.com/elohmeier/rqlite-datasource/compare/v2.0.1...v2.0.2) (2026-11-30)
 
 ### Bug Fixes
