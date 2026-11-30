@@ -10,9 +10,54 @@ import (
 	"testing"
 )
 
+func TestNewRqliteClient_Validation(t *testing.T) {
+	if _, err := NewRqliteClient("http://localhost:4001/", PluginSettings{
+		ConsistencyLevel: "auto",
+		QueryTimeout:     "10s",
+		Freshness:        "1s",
+		FreshnessStrict:  true,
+	}); err != nil {
+		t.Fatalf("expected valid settings, got error: %v", err)
+	}
+
+	if _, err := NewRqliteClient("http://localhost:4001", PluginSettings{ConsistencyLevel: "invalid"}); err == nil {
+		t.Fatal("expected error for invalid consistency level")
+	}
+	if _, err := NewRqliteClient("http://localhost:4001", PluginSettings{QueryTimeout: "not-a-duration"}); err == nil {
+		t.Fatal("expected error for invalid query timeout")
+	}
+	if _, err := NewRqliteClient("http://localhost:4001", PluginSettings{QueryTimeout: "-5s"}); err == nil {
+		t.Fatal("expected error for negative query timeout")
+	}
+	if _, err := NewRqliteClient("http://localhost:4001", PluginSettings{Freshness: "0s"}); err == nil {
+		t.Fatal("expected error for zero freshness")
+	}
+}
+
+func TestPluginSettings_NumericTimeoutDoesNotConflict(t *testing.T) {
+	// Grafana's AdvancedHttpSettings writes a numeric timeout (in seconds) to jsonData.timeout
+	raw := []byte(`{"consistencyLevel":"weak","timeout":30,"queryTimeout":"15s"}`)
+	var settings PluginSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatalf("failed to unmarshal settings with numeric timeout: %v", err)
+	}
+	if got := settings.EffectiveQueryTimeout(); got != "15s" {
+		t.Fatalf("expected queryTimeout '15s', got %q", got)
+	}
+
+	// Legacy string timeout fallback still works when queryTimeout is empty
+	legacyRaw := []byte(`{"consistencyLevel":"weak","timeout":"10s"}`)
+	var legacy PluginSettings
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("failed to unmarshal legacy settings: %v", err)
+	}
+	if got := legacy.EffectiveQueryTimeout(); got != "10s" {
+		t.Fatalf("expected legacy queryTimeout '10s', got %q", got)
+	}
+}
+
 func TestRqliteClient_Query(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify method and path
 		if r.Method != http.MethodPost {
 			t.Errorf("expected POST, got %s", r.Method)
 		}
@@ -20,18 +65,24 @@ func TestRqliteClient_Query(t *testing.T) {
 			t.Errorf("expected /db/query, got %s", r.URL.Path)
 		}
 
-		// Verify consistency level
-		level := r.URL.Query().Get("level")
-		if level != "strong" {
-			t.Errorf("expected level=strong, got %s", level)
+		q := r.URL.Query()
+		if got := q.Get("level"); got != "auto" {
+			t.Errorf("expected level=auto, got %q", got)
+		}
+		if got := q.Get("db_timeout"); got != "5s" {
+			t.Errorf("expected db_timeout=5s, got %q", got)
+		}
+		if got := q.Get("freshness"); got != "2s" {
+			t.Errorf("expected freshness=2s, got %q", got)
+		}
+		if !q.Has("freshness_strict") {
+			t.Errorf("expected freshness_strict query param to be present")
 		}
 
-		// Verify content type
 		if r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("expected Content-Type application/json, got %s", r.Header.Get("Content-Type"))
 		}
 
-		// Verify body is JSON array of strings
 		body, _ := io.ReadAll(r.Body)
 		var queries []string
 		if err := json.Unmarshal(body, &queries); err != nil {
@@ -41,24 +92,18 @@ func TestRqliteClient_Query(t *testing.T) {
 			t.Errorf("unexpected query: %v", queries)
 		}
 
-		// Return mock response
-		resp := RqliteQueryResponse{
-			Results: []RqliteResult{
-				{
-					Columns: []string{"1"},
-					Types:   []string{"integer"},
-					Values:  [][]interface{}{{float64(1)}},
-				},
-			},
-		}
-		_ = json.NewEncoder(w).Encode(resp)
+		// Include a 64-bit integer > 2^53 to verify json.Number preservation
+		_, _ = w.Write([]byte(`{"results":[{"columns":["id"],"types":["integer"],"values":[[9007199254740993]]}]}`))
 	}))
 	defer server.Close()
 
 	client := &RqliteClient{
 		httpClient:       server.Client(),
 		baseURL:          server.URL,
-		consistencyLevel: "strong",
+		consistencyLevel: "auto",
+		queryTimeout:     "5s",
+		freshness:        "2s",
+		freshnessStrict:  true,
 	}
 
 	result, err := client.Query(context.Background(), "SELECT 1")
@@ -69,8 +114,35 @@ func TestRqliteClient_Query(t *testing.T) {
 	if len(result.Results) != 1 {
 		t.Fatalf("expected 1 result, got %d", len(result.Results))
 	}
-	if len(result.Results[0].Columns) != 1 {
-		t.Errorf("expected 1 column, got %d", len(result.Results[0].Columns))
+	num, ok := result.Results[0].Values[0][0].(json.Number)
+	if !ok {
+		t.Fatalf("expected json.Number, got %T", result.Results[0].Values[0][0])
+	}
+	if num.String() != "9007199254740993" {
+		t.Fatalf("expected exact 64-bit integer 9007199254740993, got %s", num.String())
+	}
+}
+
+func TestRqliteClient_Query_OmitsFreshnessForWeakLevel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Has("freshness") || q.Has("freshness_strict") {
+			t.Errorf("freshness params should not be sent for weak consistency: %v", q)
+		}
+		_ = json.NewEncoder(w).Encode(RqliteQueryResponse{})
+	}))
+	defer server.Close()
+
+	client := &RqliteClient{
+		httpClient:       server.Client(),
+		baseURL:          server.URL,
+		consistencyLevel: "weak",
+		freshness:        "1s",
+		freshnessStrict:  true,
+	}
+
+	if _, err := client.Query(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

@@ -29,15 +29,23 @@ func setupTestDatasource(t *testing.T, rqliteHandler http.HandlerFunc) (*Datasou
 
 func TestHandleTables(t *testing.T) {
 	ds, rqliteServer := setupTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
+		var queries []string
+		if err := json.NewDecoder(r.Body).Decode(&queries); err != nil {
+			t.Fatalf("failed to decode request body: %v", err)
+		}
+		if len(queries) != 1 || !strings.Contains(queries[0], "'view'") || !strings.Contains(queries[0], "NOT LIKE 'sqlite_%'") {
+			t.Fatalf("unexpected tables query: %v", queries)
+		}
+
 		resp := RqliteQueryResponse{
 			Results: []RqliteResult{
 				{
 					Columns: []string{"name"},
 					Types:   []string{"text"},
 					Values: [][]interface{}{
-						{"users"},
+						{"active_users"},
 						{"orders"},
-						{"products"},
+						{"users"},
 					},
 				},
 			},
@@ -62,8 +70,8 @@ func TestHandleTables(t *testing.T) {
 	if len(tables) != 3 {
 		t.Fatalf("expected 3 tables, got %d", len(tables))
 	}
-	if tables[0] != "users" {
-		t.Errorf("expected first table 'users', got %q", tables[0])
+	if tables[0] != "active_users" {
+		t.Errorf("expected first table 'active_users', got %q", tables[0])
 	}
 }
 
@@ -139,7 +147,7 @@ func TestHandleColumns_RejectsUnsafeTableName(t *testing.T) {
 	}
 }
 
-func TestHandleColumns_QuotesValidatedTableName(t *testing.T) {
+func TestHandleColumns_QuotesValidSpecialTableName(t *testing.T) {
 	ds, rqliteServer := setupTestDatasource(t, func(w http.ResponseWriter, r *http.Request) {
 		var queries []string
 		if err := json.NewDecoder(r.Body).Decode(&queries); err != nil {
@@ -148,7 +156,7 @@ func TestHandleColumns_QuotesValidatedTableName(t *testing.T) {
 		if len(queries) != 1 {
 			t.Fatalf("expected 1 query, got %d", len(queries))
 		}
-		if queries[0] != `PRAGMA table_info("users")` {
+		if queries[0] != `PRAGMA table_info("user-metrics ""v1""")` {
 			t.Fatalf("unexpected query: %q", queries[0])
 		}
 
@@ -165,7 +173,7 @@ func TestHandleColumns_QuotesValidatedTableName(t *testing.T) {
 	})
 	defer rqliteServer.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/columns?table=users", nil)
+	req := httptest.NewRequest(http.MethodGet, `/columns?table=user-metrics+%22v1%22`, nil)
 	rec := httptest.NewRecorder()
 	ds.handleColumns(rec, req)
 

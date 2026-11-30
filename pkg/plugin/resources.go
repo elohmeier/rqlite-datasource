@@ -3,13 +3,10 @@ package plugin
 import (
 	"encoding/json"
 	"net/http"
-	"regexp"
-	"strconv"
+	"strings"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 )
-
-var tableNamePattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // ColumnInfo represents column metadata returned by the /columns endpoint.
 type ColumnInfo struct {
@@ -25,17 +22,21 @@ func (d *Datasource) registerRoutes(mux *http.ServeMux) {
 func (d *Datasource) handleTables(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	resp, err := d.client.Query(ctx, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+	resp, err := d.client.Query(ctx, "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name")
 	if err != nil {
 		log.DefaultLogger.Error("Failed to query tables", "error", err)
 		http.Error(w, genericQueryErrorMessage, http.StatusInternalServerError)
 		return
 	}
 
-	if len(resp.Results) == 0 || resp.Results[0].Error != "" {
-		errMsg := "no results"
-		if len(resp.Results) > 0 {
-			errMsg = resp.Results[0].Error
+	if resp.Error != "" || len(resp.Results) == 0 || resp.Results[0].ErrorMessage() != "" {
+		errMsg := resp.Error
+		if errMsg == "" {
+			if len(resp.Results) > 0 {
+				errMsg = resp.Results[0].ErrorMessage()
+			} else {
+				errMsg = "no results"
+			}
 		}
 		log.DefaultLogger.Error("Failed to load tables from rqlite", "error", errMsg)
 		http.Error(w, genericQueryErrorMessage, http.StatusInternalServerError)
@@ -77,10 +78,14 @@ func (d *Datasource) handleColumns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(resp.Results) == 0 || resp.Results[0].Error != "" {
-		errMsg := "no results"
-		if len(resp.Results) > 0 {
-			errMsg = resp.Results[0].Error
+	if resp.Error != "" || len(resp.Results) == 0 || resp.Results[0].ErrorMessage() != "" {
+		errMsg := resp.Error
+		if errMsg == "" {
+			if len(resp.Results) > 0 {
+				errMsg = resp.Results[0].ErrorMessage()
+			} else {
+				errMsg = "no results"
+			}
 		}
 		log.DefaultLogger.Error("Failed to load columns from rqlite", "error", errMsg, "table", table)
 		http.Error(w, genericQueryErrorMessage, http.StatusInternalServerError)
@@ -125,9 +130,17 @@ func (d *Datasource) handleColumns(w http.ResponseWriter, r *http.Request) {
 }
 
 func isSafeTableName(table string) bool {
-	return tableNamePattern.MatchString(table)
+	if table == "" || len(table) > 256 {
+		return false
+	}
+	for _, r := range table {
+		if r < 0x20 || r == 0x7f || r == ';' {
+			return false
+		}
+	}
+	return true
 }
 
 func quoteIdentifier(identifier string) string {
-	return strconv.Quote(identifier)
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
 }

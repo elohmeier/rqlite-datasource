@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"sync"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
@@ -35,8 +37,10 @@ type Datasource struct {
 // NewDatasource creates a new datasource instance.
 func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSettings) (instancemgmt.Instance, error) {
 	var pluginSettings PluginSettings
-	if err := json.Unmarshal(settings.JSONData, &pluginSettings); err != nil {
-		return nil, fmt.Errorf("unmarshaling settings: %w", err)
+	if len(settings.JSONData) > 0 {
+		if err := json.Unmarshal(settings.JSONData, &pluginSettings); err != nil {
+			return nil, fmt.Errorf("unmarshaling settings: %w", err)
+		}
 	}
 
 	httpOpts, err := settings.HTTPClientOptions(ctx)
@@ -44,7 +48,7 @@ func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSetti
 		return nil, fmt.Errorf("getting HTTP client options: %w", err)
 	}
 
-	client, err := NewRqliteClient(settings.URL, pluginSettings.ConsistencyLevel, httpOpts)
+	client, err := NewRqliteClient(settings.URL, pluginSettings, httpOpts)
 	if err != nil {
 		return nil, fmt.Errorf("creating rqlite client: %w", err)
 	}
@@ -68,9 +72,25 @@ func (d *Datasource) Dispose() {}
 func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataRequest) (*backend.QueryDataResponse, error) {
 	response := backend.NewQueryDataResponse()
 
-	for _, q := range req.Queries {
-		res := d.query(ctx, q)
-		response.Responses[q.RefID] = res
+	if len(req.Queries) == 1 {
+		q := req.Queries[0]
+		response.Responses[q.RefID] = d.query(ctx, q)
+		return response, nil
+	}
+
+	results := make([]backend.DataResponse, len(req.Queries))
+	var wg sync.WaitGroup
+	for i, q := range req.Queries {
+		wg.Add(1)
+		go func(idx int, dq backend.DataQuery) {
+			defer wg.Done()
+			results[idx] = d.query(ctx, dq)
+		}(i, q)
+	}
+	wg.Wait()
+
+	for i, q := range req.Queries {
+		response.Responses[q.RefID] = results[i]
 	}
 
 	return response, nil
@@ -79,12 +99,12 @@ func (d *Datasource) QueryData(ctx context.Context, req *backend.QueryDataReques
 func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend.DataResponse {
 	var qm QueryModel
 	if err := json.Unmarshal(query.JSON, &qm); err != nil {
-		return backend.ErrDataResponse(backend.StatusBadRequest, fmt.Sprintf("json unmarshal: %v", err))
+		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, fmt.Sprintf("json unmarshal: %v", err))
 	}
 
-	rawSQL := qm.RawSQL
+	rawSQL := strings.TrimSpace(qm.RawSQL)
 	if rawSQL == "" {
-		return backend.ErrDataResponse(backend.StatusBadRequest, "query is empty")
+		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, "query is empty")
 	}
 
 	// Apply macros
@@ -94,26 +114,54 @@ func (d *Datasource) query(ctx context.Context, query backend.DataQuery) backend
 	result, err := d.client.Query(ctx, rawSQL)
 	if err != nil {
 		log.DefaultLogger.Error("Failed to execute query", "error", err, "refID", query.RefID)
-		return backend.ErrDataResponse(backend.StatusInternal, genericQueryErrorMessage)
+		return backend.ErrDataResponseWithSource(backend.StatusInternal, backend.ErrorSourceDownstream, genericQueryErrorMessage)
+	}
+
+	if result.Error != "" {
+		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, fmt.Sprintf("rqlite query error: %s", result.Error))
 	}
 
 	if len(result.Results) == 0 {
 		return backend.DataResponse{}
 	}
 
+	if errMsg := result.Results[0].ErrorMessage(); errMsg != "" {
+		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, fmt.Sprintf("rqlite query error: %s", errMsg))
+	}
+
 	// Convert to data frame
 	frame, err := ResultToFrame(&result.Results[0], qm.TimeColumns)
 	if err != nil {
-		return backend.ErrDataResponse(backend.StatusInternal, fmt.Sprintf("converting result: %v", err))
+		return backend.ErrDataResponseWithSource(backend.StatusInternal, backend.ErrorSourcePlugin, fmt.Sprintf("converting result: %v", err))
+	}
+
+	frame.Meta = &data.FrameMeta{
+		ExecutedQueryString: rawSQL,
 	}
 
 	if qm.Format == "time_series" {
-		frame.Meta = &data.FrameMeta{
-			Type: data.FrameTypeTimeSeriesWide,
-		}
+		frame = formatTimeSeriesFrame(frame, rawSQL)
 	}
 
 	return backend.DataResponse{Frames: data.Frames{frame}}
+}
+
+func formatTimeSeriesFrame(frame *data.Frame, rawSQL string) *data.Frame {
+	tsSchema := frame.TimeSeriesSchema()
+	if tsSchema.Type == data.TimeSeriesTypeLong {
+		if wideFrame, err := data.LongToWide(frame, nil); err == nil {
+			wideFrame.Meta = &data.FrameMeta{
+				Type:                data.FrameTypeTimeSeriesWide,
+				TypeVersion:         data.FrameTypeVersion{0, 1},
+				ExecutedQueryString: rawSQL,
+			}
+			return wideFrame
+		}
+	}
+
+	frame.Meta.Type = data.FrameTypeTimeSeriesWide
+	frame.Meta.TypeVersion = data.FrameTypeVersion{0, 1}
+	return frame
 }
 
 // CheckHealth handles health checks.
@@ -124,6 +172,31 @@ func (d *Datasource) CheckHealth(ctx context.Context, _ *backend.CheckHealthRequ
 			Status:  backend.HealthStatusError,
 			Message: genericHealthErrorMessage,
 		}, nil
+	}
+
+	resp, err := d.client.Query(ctx, "SELECT 1")
+	if err != nil {
+		log.DefaultLogger.Error("rqlite health query failed", "error", err)
+		return &backend.CheckHealthResult{
+			Status:  backend.HealthStatusError,
+			Message: genericHealthErrorMessage,
+		}, nil
+	}
+	if resp.Error != "" {
+		log.DefaultLogger.Error("rqlite health query returned error", "error", resp.Error)
+		return &backend.CheckHealthResult{
+			Status:  backend.HealthStatusError,
+			Message: genericHealthErrorMessage,
+		}, nil
+	}
+	if len(resp.Results) > 0 {
+		if errMsg := resp.Results[0].ErrorMessage(); errMsg != "" {
+			log.DefaultLogger.Error("rqlite health query statement failed", "error", errMsg)
+			return &backend.CheckHealthResult{
+				Status:  backend.HealthStatusError,
+				Message: genericHealthErrorMessage,
+			}, nil
+		}
 	}
 
 	return &backend.CheckHealthResult{
