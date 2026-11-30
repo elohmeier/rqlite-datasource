@@ -22,7 +22,7 @@ Use this plugin to query rqlite clusters from Grafana dashboards, explore SQL re
 
 ## Requirements
 
-- Grafana 12.3.0 or newer
+- Grafana 13.0.0 or newer
 - A reachable [rqlite](https://rqlite.io) node or cluster with the HTTP API enabled
 
 ## Install
