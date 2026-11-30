@@ -14,6 +14,11 @@
   "rebaseWhen": "conflicted",
   "labels": ["dependencies"],
   "postUpdateOptions": ["gomodTidy"],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true,
+    "schedule": ["before 6am on Monday"]
+  },
   "packageRules": [
     {
       "description": "Exclude @grafana/plugin-e2e from cooldown to avoid canary E2E drift",
